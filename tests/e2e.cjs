@@ -1,0 +1,291 @@
+// Drives the app in Chromium at iPhone size. TMDB and OMDb are faked. Set SHOTS=dir to save screenshots.
+const { chromium, devices } = require('playwright');
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert/strict');
+
+const ROOT = path.resolve(__dirname, '..');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const server = http.createServer((req, res) => { // Served under /vertically/, like GitHub Pages
+  const name = new URL(req.url, 'http://x').pathname.replace(/^\/vertically\//, '') || 'index.html';
+  fs.readFile(path.join(ROOT, name), (err, data) => {
+    res.writeHead(err ? 404 : 200, { 'Content-Type': TYPES[path.extname(name)] ?? 'text/plain' });
+    res.end(data);
+  });
+});
+
+(async () => {
+  await new Promise((r) => server.listen(0, r));
+  const URL_ = `http://localhost:${server.address().port}/vertically/`;
+  const browser = await chromium.launch();
+  const { defaultBrowserType, ...iphone } = devices['iPhone 13'];
+  const errors = [];
+  const open = async (options = {}) => {
+    const context = await browser.newContext({ ...iphone, serviceWorkers: 'block', ...options });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+    return { context, page };
+  };
+  const step = async (name, run) => { await run(); console.log('ok', name); };
+  const shot = async (page, name) => { if (process.env.SHOTS) { await page.waitForTimeout(150); await page.screenshot({ path: path.join(process.env.SHOTS, `${name}.png`) }); } };
+
+  try {
+    const { context, page } = await open();
+    const calls = [];
+    let tmdbStatus = 200;
+    const png = fs.readFileSync(path.join(ROOT, 'icons/icon-192.png'));
+    await context.route('https://image.tmdb.org/**', (r) => r.fulfill({ body: png, contentType: 'image/png' }));
+    await context.route('https://api.themoviedb.org/**', (r) => {
+      const url = new URL(r.request().url());
+      calls.push('TMDB');
+      const cors = { 'access-control-allow-origin': '*' };
+      if (tmdbStatus !== 200) return r.fulfill({ status: tmdbStatus, json: {}, headers: cors });
+      if (url.pathname.endsWith('/search/multi')) {
+        const hit = /billion/i.test(url.searchParams.get('query'));
+        return r.fulfill({ headers: cors, json: { results: hit ? [{ media_type: 'person', id: 9, name: 'Nope' }, { media_type: 'tv', id: 5, name: 'My Billionaire Husband', first_air_date: '2024-01-01', poster_path: '/p.jpg' }] : [] } });
+      }
+      return r.fulfill({ headers: cors, json: { original_name: 'My Billionaire Husband', external_ids: { imdb_id: 'tt55' }, alternative_titles: { results: [{ iso_3166_1: 'US', title: 'The Double Life' }] }, credits: { cast: [{ id: 1, name: 'Ava Stone', profile_path: '/a.jpg' }, { id: 2, name: 'Leo Park', profile_path: null }] } } });
+    });
+    await context.route('https://www.omdbapi.com/**', (r) => {
+      const url = new URL(r.request().url());
+      calls.push('OMDb');
+      const headers = { 'access-control-allow-origin': '*' };
+      if (url.searchParams.has('s')) return r.fulfill({ headers, json: { Response: 'True', Search: [{ Title: 'Revenge Bride', Year: '2023', imdbID: 'tt77', Type: 'series', Poster: 'N/A' }] } });
+      return r.fulfill({ headers, json: { Response: 'True', Title: 'x', Actors: 'Ava Stone, Mia Cole' } });
+    });
+
+    const tab = (name) => page.locator('#tabs').getByRole('link', { name, exact: true }).click();
+    const heading = (name) => page.getByRole('heading', { level: 1, name }).waitFor();
+    const save = () => page.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await step('a drama can be added with only a title and no keys', async () => {
+      await page.goto(URL_);
+      await shot(page, '01-empty');
+      await page.getByRole('link', { name: 'Add your first drama' }).click();
+      await page.getByLabel('Drama title').fill('Wolf King’s Bride');
+      await page.getByRole('button', { name: /yourself/ }).click();
+      await heading('New drama');
+      await save();
+      await heading('Wolf King’s Bride');
+    });
+
+    await step('an empty title and an unsafe link are refused', async () => {
+      await tab('Add');
+      await page.getByRole('button', { name: /yourself/ }).click();
+      await save();
+      await page.getByText('Give it a title first.').waitFor();
+      await page.getByLabel('Title', { exact: true }).fill('x');
+      await page.getByLabel('Link', { exact: true }).fill('javascript:alert(1)');
+      await save();
+      await page.getByText('doesn’t look like a web link').waitFor();
+      await page.getByRole('button', { name: 'Cancel' }).click();
+      await page.getByRole('button', { name: 'Discard' }).click();
+    });
+
+    await step('keys can be saved and tested', async () => {
+      await tab('Settings');
+      await page.getByLabel('TMDB key').fill('abc');
+      await page.getByRole('button', { name: 'Save and test' }).first().click();
+      await page.getByText('Saved. The key works.').first().waitFor();
+      await page.getByLabel('OMDb key').fill('def');
+      await page.getByRole('button', { name: 'Save and test' }).last().click();
+      await page.getByText('Saved. The key works.').nth(1).waitFor();
+      await shot(page, '02-settings');
+    });
+
+    await step('TMDB fills in the form; stars take a half by touch', async () => {
+      calls.length = 0;
+      await tab('Add');
+      await page.getByLabel('Drama title').fill('billionaire');
+      const result = page.getByRole('button', { name: /My Billionaire Husband/ });
+      await result.waitFor();
+      assert.deepEqual(calls, ['TMDB']);
+      await shot(page, '03-add');
+      await result.click();
+      await heading('New drama');
+      assert.equal(await page.getByLabel('Title', { exact: true }).inputValue(), 'My Billionaire Husband');
+      await page.getByRole('button', { name: 'Remove Ava Stone' }).waitFor();
+      const box = await page.locator('.rating-pad').boundingBox();
+      await page.touchscreen.tap(box.x + box.width * 0.87, box.y + box.height / 2);
+      await page.getByText('4.5 stars', { exact: true }).waitFor();
+      await page.getByRole('slider', { name: 'Rating' }).press('ArrowRight');
+      await page.getByText('5 stars', { exact: true }).waitFor();
+      await page.getByRole('slider', { name: 'Rating' }).press('ArrowLeft');
+      await page.getByRole('button', { name: 'Add Secret billionaire' }).click();
+      await page.getByLabel('My review').fill('Silly and great.\n<b>Loved</b> it.');
+      await page.getByLabel('Link', { exact: true }).fill('reelshort.com/ep/5');
+      await shot(page, '04-form');
+      await save();
+      await heading('My Billionaire Husband');
+      await page.getByRole('img', { name: '4.5 out of 5 stars' }).waitFor();
+      await page.getByText('<b>Loved</b>').waitFor();
+      assert.equal(await page.getByRole('link', { name: 'Open in ReelShort' }).getAttribute('href'), 'https://reelshort.com/ep/5');
+      await shot(page, '05-drama');
+    });
+
+    await step('OMDb is used when TMDB fails; actors are shared between dramas', async () => {
+      calls.length = 0;
+      tmdbStatus = 401;
+      await tab('Add');
+      await page.getByLabel('Drama title').fill('revenge');
+      await page.getByText('TMDB didn’t accept your key').waitFor();
+      await page.getByRole('button', { name: /Revenge Bride/ }).click();
+      assert.equal(calls[0], 'TMDB');
+      await page.getByRole('button', { name: 'Watchlist' }).click();
+      assert.equal(await page.locator('.rating').isVisible(), false);
+      await save();
+      await heading('Revenge Bride');
+      tmdbStatus = 200;
+      await page.getByRole('link', { name: 'Ava Stone' }).click();
+      await page.getByText('2 dramas in your list').waitFor();
+      await page.getByRole('button', { name: 'Favorite Ava Stone' }).click();
+      await page.locator('.heart[aria-pressed=true]').waitFor();
+      await shot(page, '06-actor');
+    });
+
+    await step('a known drama under another title gives a warning, and the title can be joined', async () => {
+      await tab('Add');
+      await page.getByRole('button', { name: /yourself/ }).click();
+      await page.getByLabel('Title', { exact: true }).fill('Billionaire Boss Baby');
+      await page.getByRole('textbox', { name: 'Other titles' }).fill('the double life!');
+      await save();
+      await page.getByRole('dialog').getByText('You may already have this').waitFor();
+      await shot(page, '07-warning');
+      await page.getByRole('button', { name: 'Add this title and link to it' }).click();
+      await heading('My Billionaire Husband');
+      await page.getByText('The Double Life, Billionaire Boss Baby').waitFor();
+    });
+
+    await step('pasting works with permission, and by hand when refused', async () => {
+      await tab('Add');
+      await page.evaluate(() => { navigator.clipboard.readText = async () => { throw new DOMException('no', 'NotAllowedError'); }; });
+      await page.getByRole('button', { name: 'Paste link' }).click();
+      await page.getByLabel('Link', { exact: true }).fill('https://www.reelshort.com/ep/5');
+      await page.getByRole('button', { name: 'Use' }).click();
+      await heading('My Billionaire Husband'); // Already in the list
+      await tab('Add');
+      await page.evaluate(() => { navigator.clipboard.readText = async () => 'Watch "Mafia Nanny" on DramaBox! https://dramabox.com/d/9'; });
+      await page.getByRole('button', { name: 'Paste link' }).click();
+      await page.getByText('DramaBox link saved.').waitFor();
+      assert.equal(await page.getByLabel('Drama title').inputValue(), 'Mafia Nanny');
+      await page.getByRole('button', { name: 'Add “Mafia Nanny” yourself' }).click();
+      await page.getByRole('button', { name: 'Watchlist' }).click();
+      await page.setInputFiles('input[type=file]', path.join(ROOT, 'icons/icon-512.png'));
+      await page.getByText('Change cover').waitFor();
+      await save();
+      await page.getByRole('link', { name: 'Open in DramaBox' }).waitFor();
+    });
+
+    await step('mark as watched, then edit, then Back', async () => {
+      await page.getByRole('button', { name: 'Mark as watched' }).click();
+      await page.getByRole('button', { name: 'Skip rating' }).click();
+      await page.getByText('Watched on DramaBox').waitFor();
+      await page.getByRole('button', { name: 'Edit' }).click();
+      await page.getByRole('textbox', { name: 'Actors' }).fill('ava stone');
+      await save();
+      await page.getByRole('link', { name: 'Ava Stone' }).waitFor();
+    });
+
+    await step('search, filters, tags and delete with undo', async () => {
+      await tab('Home');
+      await page.getByRole('heading', { name: 'Favorite actors' }).waitFor();
+      await shot(page, '08-home');
+      await page.getByLabel('Have I seen this?').fill('double life');
+      assert.equal(await page.locator('.card').count(), 1);
+      await page.locator('.card').click();
+      await page.getByRole('button', { name: 'Secret billionaire' }).click();
+      await heading('Dramas');
+      assert.equal(await page.locator('.card').count(), 1);
+      await page.getByLabel('Tag', { exact: true }).selectOption('');
+      assert.equal(await page.locator('.card').count(), 3);
+      await shot(page, '09-dramas');
+      await page.locator('.card', { hasText: 'Wolf King' }).click();
+      await page.getByRole('button', { name: 'Delete drama' }).click();
+      await page.getByText('Deleted Wolf King’s Bride').waitFor();
+      assert.equal(await page.locator('.card').count(), 2);
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await page.locator('.card', { hasText: 'Wolf King' }).waitFor();
+    });
+
+    await step('two entries for one actor can be combined', async () => {
+      await tab('Actors');
+      await page.getByRole('link', { name: /Mia Cole/ }).click();
+      await page.getByText('Listed twice?').click();
+      await page.getByLabel('Same person as').selectOption({ label: 'Leo Park' });
+      await page.getByRole('button', { name: 'Combine' }).click();
+      await page.getByText('2 dramas in your list').waitFor();
+    });
+
+    const snapshot = (p) => p.evaluate(async () => {
+      const { dramas, actors } = await import('./js/db.js');
+      const sort = (m) => [...m.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+      return { dramas: sort(dramas), actors: sort(actors) };
+    });
+    await step('data survives a restart; backup restores everything into an empty app', async () => {
+      const before = await snapshot(page);
+      await page.reload();
+      await page.locator('#tabs a').first().waitFor();
+      assert.deepEqual(await snapshot(page), before);
+      await page.evaluate(() => { navigator.canShare = undefined; });
+      await tab('Settings');
+      const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Back up now' }).click()]);
+      const file = path.join(os.tmpdir(), 'vertically-e2e-backup.json');
+      await download.saveAs(file);
+      assert.ok(!/"abc"|tmdbKey/.test(fs.readFileSync(file, 'utf8')), 'keys must not be in backups');
+      const other = await open();
+      await other.page.goto(`${URL_}#/settings`);
+      const input = other.page.locator('input[type=file]');
+      await input.setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{"no":1}') });
+      await other.page.getByText('isn’t a Vertically backup').waitFor();
+      await input.setInputFiles(file);
+      await other.page.getByText('Backup imported').waitFor();
+      assert.deepEqual(await snapshot(other.page), before);
+      assert.ok(before.dramas.some((d) => d.poster.startsWith('data:image/jpeg')));
+      await other.page.locator('input[type=file]').setInputFiles(file);
+      await other.page.getByRole('button', { name: 'Replace' }).click();
+      await other.page.getByRole('dialog').waitFor({ state: 'detached' });
+      assert.deepEqual(await snapshot(other.page), before);
+      fs.unlinkSync(file);
+      await other.context.close();
+    });
+
+    await step('nothing overflows on a small phone, in dark mode', async () => {
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.setViewportSize({ width: 320, height: 568 });
+      const first = (await snapshot(page)).dramas.find((d) => d.rating).id;
+      for (const hash of ['', 'dramas', `drama/${first}`, `edit/${first}`, 'add', 'actors', 'settings']) {
+        await page.goto(`${URL_}#/${hash}`);
+        await page.waitForTimeout(80);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `overflow on ${hash}`);
+      }
+      await page.setViewportSize({ width: 390, height: 664 });
+      for (const hash of ['', `drama/${first}`, `edit/${first}`]) { await page.goto(`${URL_}#/${hash}`); await shot(page, `dark-${hash.split('/')[0] || 'home'}`); }
+    });
+    await context.close();
+
+    await step('works offline after the first visit', async () => {
+      const off = await open({ serviceWorkers: 'allow' });
+      await off.page.goto(URL_);
+      await off.page.evaluate(() => navigator.serviceWorker.ready);
+      await off.page.waitForFunction(() => navigator.serviceWorker.controller);
+      await off.context.setOffline(true);
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+      await off.page.reload();
+      await off.page.getByRole('link', { name: 'Add your first drama' }).click();
+      await off.page.getByLabel('Drama title').fill('Offline Love');
+      await off.page.getByRole('button', { name: /yourself/ }).click();
+      await off.page.getByRole('button', { name: 'Save', exact: true }).click();
+      await off.page.getByRole('heading', { name: 'Offline Love' }).waitFor();
+    });
+    assert.deepEqual(errors, []);
+    console.log('All passed');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

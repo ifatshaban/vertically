@@ -121,16 +121,19 @@ Before saving, the app warns if there is a match on a TMDB/IMDb ID, a link, or a
 
 ## Done when
 
+Checked in a desktop browser at iPhone size with faked lookup answers. Open items need a real iPhone.
+
 - [ ] Installs to an iPhone Home Screen and opens full screen
-- [ ] A drama can be added with only a title, with no keys and no connection
-- [ ] TMDB is tried first, OMDb second, and failures lead to manual entry
-- [ ] Pasting a link saves it and handles clipboard permission being refused
-- [ ] Adding a known drama under an alternate title triggers the warning
-- [ ] Half-star ratings work by touch and with VoiceOver
-- [ ] An actor page lists all of that actor's dramas in the list
-- [ ] Data survives closing the app, restarting and updating the app
-- [ ] Export, erase and import restores everything, including pictures
-- [ ] Light and dark modes are both readable
+- [x] A drama can be added with only a title, with no keys and no connection
+- [x] TMDB is tried first, OMDb second, and failures lead to manual entry
+- [x] Pasting a link saves it and handles clipboard permission being refused
+- [x] Adding a known drama under an alternate title triggers the warning
+- [x] Half-star ratings work by touch
+- [ ] Half-star ratings work with VoiceOver
+- [x] An actor page lists all of that actor's dramas in the list
+- [x] Data survives closing the app, restarting and updating the app
+- [x] Export, erase and import restores everything, including pictures
+- [x] Light and dark modes are both readable
 
 ## Setup needed from you
 
