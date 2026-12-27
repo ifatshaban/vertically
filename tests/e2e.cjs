@@ -211,6 +211,21 @@ const server = http.createServer((req, res) => { // Served under /vertically/, l
       await page.goto(home);
     });
 
+    await step('Search IMDb opens the right search when nothing is found', async () => {
+      const before = page.url();
+      await tab('Add');
+      await page.getByLabel('Drama title').fill('Love & Lies?');
+      const link = page.getByRole('link', { name: 'Search IMDb', exact: true });
+      await link.waitFor();
+      const url = new URL(await link.getAttribute('href'));
+      assert.deepEqual([url.host, url.searchParams.get('q'), await link.getAttribute('target')], ['www.imdb.com', 'Love & Lies?', '_blank']);
+      await shot(page, 'imdb');
+      await page.getByLabel('Drama title').fill('revenge');
+      await page.getByRole('link', { name: 'Not here? Search IMDb' }).waitFor();
+      await page.getByLabel('Drama title').fill('');
+      await page.goto(before);
+    });
+
     await step('mark as watched, then edit, then Back', async () => {
       await page.getByRole('button', { name: 'Mark as watched' }).click();
       await page.getByRole('button', { name: 'Skip rating' }).click();

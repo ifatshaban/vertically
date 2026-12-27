@@ -231,6 +231,8 @@ function lookupPanel({ label, query, onquery, onpick, before }) {
       return;
     }
     if (current !== controller) return;
+    const imdb = h('a', { class: found.length ? 'link' : 'btn', target: '_blank', rel: 'noopener noreferrer',
+      href: `https://www.imdb.com/find/?s=tt&q=${encodeURIComponent(text)}` }, found.length ? 'Not here? Search IMDb' : 'Search IMDb');
     results.replaceChildren(...(found.length ? found.map((r) => h('button', { type: 'button', class: 'result', onclick: async (event) => {
       const button = event.currentTarget;
       results.querySelectorAll('button').forEach((b) => { b.disabled = true; });
@@ -239,7 +241,7 @@ function lookupPanel({ label, query, onquery, onpick, before }) {
       try { info = await lookup.details(r); } catch { toast('The cast couldn’t be loaded. You can add it yourself.'); }
       if (button.isConnected) onpick(info);
     } }, poster(r.thumb, r.title, 'mini'), h('span', {}, h('strong', {}, r.title), h('span', { class: 'muted' }, [r.year, r.app].filter(Boolean).join(', ')))))
-      : [hint('No match online. Not every vertical drama is listed, so you can add it yourself.')]));
+      : [hint('No match online. Not every vertical drama is listed, so you can add it yourself. IMDb may have the cast and poster to copy from.')]), imdb);
   }
   const input = searchBox(label, query, (value) => {
     onquery?.(value);

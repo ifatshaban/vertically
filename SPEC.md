@@ -76,7 +76,8 @@ Bottom tabs: **Home, Dramas, Actors, Settings**. An Add button is always reachab
 1. Type a title. Anything already in your list appears first, marked "Already watched" or "On your watchlist".
 2. Lookup results appear below, with poster and year.
 3. Pick one to fill in the form, or choose "Add manually".
-4. Check the details and save. Lookup never overwrites something you typed.
+4. If it isn't there, "Search IMDb" opens IMDb with the title already searched, to copy from.
+5. Check the details and save. Lookup never overwrites something you typed.
 
 **By link**
 1. In the drama app, choose Share, then Copy Link.
