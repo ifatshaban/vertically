@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as lib from '../js/lib.js';
 
-const drama = (over) => ({ id: 'd1', title: 'The CEO’s Secret Wife', alts: ['Hidden Bride'], status: 'watched', poster: '', actorIds: [], rating: 4, notes: '', tags: ['CEO'], app: '', link: '', tmdbId: '', imdbId: '', addedAt: 1, watchedAt: 1, updatedAt: 1, ...over });
-const actor = (over) => ({ id: 'a1', name: 'Zoë Lee', aliases: [], fav: false, tmdbId: '', photo: '', ...over });
+const drama = (over) => ({ id: 'd1', title: 'The CEO’s Secret Wife', alts: ['Hidden Bride'], status: 'watched', poster: '', actorIds: [], rating: 4, notes: '', tags: ['CEO'], app: '', link: '', sourceId: '', imdbId: '', addedAt: 1, watchedAt: 1, updatedAt: 1, ...over });
+const actor = (over) => ({ id: 'a1', name: 'Zoë Lee', aliases: [], fav: false, sourceId: '', photo: '', ...over });
 
 test('normalize ignores case, accents, punctuation; keeps other scripts', () => {
   assert.equal(lib.normalize('Zoë’s  CAFÉ!'), 'zoescafe');
@@ -27,13 +27,13 @@ test('parseShared pulls link, app and title from shared text', () => {
 });
 
 test('findMatches uses titles, alternates, links and ids, but not itself', () => {
-  const list = [drama({ link: 'https://www.x.com/a/?utm_source=q', tmdbId: 'tv:1' })];
+  const list = [drama({ link: 'https://www.x.com/a/?utm_source=q', sourceId: 'tvmaze:1' })];
   const hit = (d) => lib.findMatches({ title: 'zzz', alts: [], ...d }, list).length;
   assert.equal(hit({ title: 'the ceos secret wife' }), 1);
   assert.equal(hit({ title: 'New', alts: ['HIDDEN BRIDE!'] }), 1);
   assert.equal(hit({ link: 'http://x.com/a' }), 1);
-  assert.equal(hit({ tmdbId: 'tv:1' }), 1);
-  assert.equal(hit({ tmdbId: 'movie:1' }), 0);
+  assert.equal(hit({ sourceId: 'tvmaze:1' }), 1);
+  assert.equal(hit({ sourceId: 'tmdb:1' }), 0);
   assert.equal(hit({ id: 'd1', title: 'Hidden Bride' }), 0);
   assert.equal(hit({}), 0);
 });
@@ -47,15 +47,15 @@ test('search covers actors and tags', () => {
 });
 
 test('resolveActors reuses known actors and keeps namesakes with different ids apart', () => {
-  const actors = new Map([['a1', actor({ tmdbId: '7' })]]);
-  assert.deepEqual(lib.resolveActors([{ name: 'zoe lee' }, { name: 'Zoë Lee', tmdbId: '7' }], actors).ids, ['a1']);
-  const other = lib.resolveActors([{ name: 'Zoë Lee', tmdbId: '8' }], actors);
+  const actors = new Map([['a1', actor({ sourceId: 'tvmaze:7' })]]);
+  assert.deepEqual(lib.resolveActors([{ name: 'zoe lee' }, { name: 'Zoë Lee', sourceId: 'tvmaze:7' }], actors).ids, ['a1']);
+  const other = lib.resolveActors([{ name: 'Zoë Lee', sourceId: 'tvmaze:8' }], actors);
   assert.notEqual(other.ids[0], 'a1');
 });
 
 test('fillBlanks never overwrites typed values', () => {
-  const out = lib.fillBlanks({ title: 'Mine', poster: '', alts: [], people: [{ name: 'X' }], tmdbId: '', imdbId: '' },
-    { title: 'Theirs', poster: 'https://p', alts: ['Theirs', 'Other'], people: [{ name: 'Y' }], tmdbId: 'tv:1' });
+  const out = lib.fillBlanks({ title: 'Mine', poster: '', alts: [], people: [{ name: 'X' }], sourceId: '', imdbId: '' },
+    { title: 'Theirs', poster: 'https://p', alts: ['Theirs', 'Other'], people: [{ name: 'Y' }], sourceId: 'tvmaze:1' });
   assert.equal(out.title, 'Mine');
   assert.deepEqual(out.people, [{ name: 'X' }]);
   assert.deepEqual(out.alts, ['Theirs', 'Other']);
@@ -87,4 +87,12 @@ test('backup reminder after 10 changes or 30 days', () => {
   assert.equal(lib.backupDue({ changes: 1, lastBackup: now }, now), false);
   assert.equal(lib.backupDue({ changes: 0, firstUse: 1 }, now), false);
   assert.equal(lib.backupDue({ changes: 50, snoozedUntil: now + 1 }, now), false);
+});
+
+test('records from the first version are upgraded, and names match across sources', () => {
+  assert.equal(lib.upgrade({ id: 'x', tmdbId: 'tv:5' }).sourceId, 'tmdb:tv:5');
+  const { dramas } = lib.readBackup('{"app":"vertically","version":1,"actors":[],"dramas":[{"id":"x","title":"T","tmdbId":"tv:5"}]}');
+  assert.equal(dramas[0].sourceId, 'tmdb:tv:5');
+  const actors = new Map([['a1', actor({ sourceId: 'tmdb:7' })]]);
+  assert.deepEqual(lib.resolveActors([{ name: 'Zoë Lee', sourceId: 'tvmaze:8' }], actors).ids, ['a1']);
 });

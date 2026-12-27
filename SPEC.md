@@ -13,10 +13,10 @@ Items marked **(default)** were not discussed. They are suggestions and easy to 
 | Hosting | GitHub Pages, from a public repo |
 | Storage | On the phone only, with backup files |
 | Adding | Type a title, or paste a link copied from a drama app |
-| Info lookup | TMDB first, then OMDb (IMDb-linked data) |
+| Info lookup | TVmaze, which needs no key or account |
 | Rating | 0.5 to 5 stars, in half steps |
 | Home | Dashboard |
-| Look | Clean and minimal, follows the phone's light/dark setting |
+| Look | Romantic and poster-led: blush and wine by day, plum by night, with elegant title lettering |
 
 ## What a drama records
 
@@ -29,7 +29,7 @@ Only the title is required.
 - Rating and review notes
 - Tropes/tags: suggestions such as secret billionaire, revenge, contract marriage and werewolf, plus any you create
 - App watched on (ReelShort, DramaBox, etc.) and link
-- TMDB and IMDb IDs, when known
+- TVmaze and IMDb IDs, when known
 - Date added, stored automatically for sorting **(default)**
 
 Not included: episode progress, finish dates and rewatch counts.
@@ -40,8 +40,9 @@ Bottom tabs: **Home, Dramas, Actors, Settings**. An Add button is always reachab
 
 ### Home
 - Search box
+- A large cover for what's up next, or the last drama watched
 - Recently watched
-- Up next, from the watchlist
+- The rest of the watchlist
 - Top rated
 - Favorite actors
 - Empty sections are hidden. A brand-new app shows one prompt to add the first drama.
@@ -65,7 +66,6 @@ Bottom tabs: **Home, Dramas, Actors, Settings**. An Add button is always reachab
 - Two entries for the same actor can be merged **(default)**
 
 ### Settings
-- TMDB and OMDb keys, each with a Test button
 - Export and import backup
 - Date of last backup
 - Data source credits
@@ -86,27 +86,25 @@ Bottom tabs: **Home, Dramas, Actors, Settings**. An Add button is always reachab
 
 ## "Have I seen this?"
 
-Before saving, the app warns if there is a match on a TMDB/IMDb ID, a link, or a title or alternate title (ignoring case, punctuation and accents). You can open the existing entry, add the new title to it as an alternate, or save anyway.
+Before saving, the app warns if there is a match on a TVmaze/IMDb ID, a link, or a title or alternate title (ignoring case, punctuation and accents). You can open the existing entry, add the new title to it as an alternate, or save anyway.
 
 ## Known limits
 
 - **iPhone sharing:** web apps can't appear in the iPhone Share menu, so links are copied and pasted.
-- **Lookup coverage:** many vertical dramas are in neither database. Manual entry must be just as pleasant to use.
+- **Lookup coverage:** TVmaze lists some vertical dramas but not all, and often has no cast for them. Manual entry must be just as pleasant to use.
 - **Links:** a link alone usually won't provide a title or poster, because a static site can't read other sites' pages.
-- **OMDb:** provides main cast names but no actor photos.
 - **Storage:** deleting the app from the Home Screen can erase the list. Data in Safari and in the Home Screen app is separate, so always use the Home Screen icon.
 
 ## Backup
 
 - Export creates one file with all dramas, actors and uploaded pictures. It goes through the iPhone share sheet, so it can be saved to Files or iCloud Drive.
 - Import checks the file first, then offers **Merge** or **Replace**. A bad file changes nothing.
-- API keys are left out of backups.
 - A small reminder appears after 10 unsaved changes or 30 days **(default)**.
 
 ## Privacy
 
-- The list and keys are never put in the repo.
-- Search titles go to TMDB and OMDb, and posters load from their image hosts. Nothing else is sent, and there are no analytics.
+- The list is never put in the repo.
+- Search titles go to TVmaze, and posters load from its image host. Nothing else is sent, and there are no analytics.
 - The site address is public, but a visitor sees only their own empty app.
 
 ## Technical approach (default)
@@ -117,15 +115,15 @@ Before saving, the app warns if there is a match on a TMDB/IMDb ID, a link, or a
 - Web app manifest and service worker, so everything except lookup works offline
 - Relative paths, because the site lives under `/vertically/`
 - User-entered and looked-up text is always inserted as text, never as HTML
-- TMDB attribution notice in Settings, as its terms require
+- TVmaze credit and link in Settings, as its license requires
 
 ## Done when
 
 Checked in a desktop browser at iPhone size with faked lookup answers. Open items need a real iPhone.
 
 - [ ] Installs to an iPhone Home Screen and opens full screen
-- [x] A drama can be added with only a title, with no keys and no connection
-- [x] TMDB is tried first, OMDb second, and failures lead to manual entry
+- [x] A drama can be added with only a title and no connection
+- [x] Lookup needs no key, and failures lead to manual entry
 - [x] Pasting a link saves it and handles clipboard permission being refused
 - [x] Adding a known drama under an alternate title triggers the warning
 - [x] Half-star ratings work by touch
@@ -139,7 +137,6 @@ Checked in a desktop browser at iPhone size with faked lookup answers. Open item
 
 1. Make the GitHub repo public.
 2. Turn on GitHub Pages in the repo settings once the app is ready.
-3. Get free keys from TMDB and OMDb and paste them into the app's Settings, not into the repo.
 
 ## Possible later
 

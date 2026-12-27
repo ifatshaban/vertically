@@ -1,9 +1,9 @@
 // Offline support. App files: network first, so updates arrive by themselves, with a saved copy as backup.
 // Posters: saved copy first. Cache names are prefixed because other sites on the same github.io address share storage.
-const SHELL = 'vertically-shell-1';
+const SHELL = 'vertically-shell-2';
 const IMAGES = 'vertically-images-1';
 const FILES = ['./', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/ui.js', 'js/db.js', 'js/lib.js', 'js/lookup.js',
-  'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+  'fonts/gloock.woff2', 'fonts/figtree.woff2', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(SHELL)
@@ -48,5 +48,5 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (request.url.startsWith(self.registration.scope)) event.respondWith(appFile(request));
-  else if (request.destination === 'image' && url.protocol === 'https:' && !url.pathname.includes('/w92/')) event.respondWith(picture(request));
+  else if (request.destination === 'image' && url.protocol === 'https:') event.respondWith(picture(request));
 });

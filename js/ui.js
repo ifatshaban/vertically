@@ -59,12 +59,12 @@ export function ask({ title, body, actions }) {
   });
 }
 
-/** An image that turns into a titled tile when there's no picture or it can't load. */
+/** An image that becomes a colored cover with a big initial when there's no picture or it can't load. */
 export function poster(src, title, className = '') {
-  const hue = [...title].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) % 360, 7);
-  const box = h('div', { class: `poster ${className}`, 'aria-hidden': 'true' });
-  box.style.setProperty('--hue', hue);
-  const showTile = () => box.replaceChildren(h('span', {}, title));
+  const shade = [...title].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) % 9973, 7) % 6;
+  const box = h('div', { class: `poster shade-${shade} ${className}`, 'aria-hidden': 'true' });
+  const initial = [...title.replace(/^(the|a|an)\s+/i, '')].find((c) => /[\p{L}\p{N}]/u.test(c)) ?? '♥';
+  const showTile = () => box.replaceChildren(h('span', {}, initial.toUpperCase()));
   if (src) box.append(h('img', { src, alt: '', loading: 'lazy', decoding: 'async', onerror: showTile }));
   else showTile();
   return box;
@@ -84,6 +84,9 @@ export function stars(rating) {
   node.style.setProperty('--fill', `${rating * 20}%`);
   return node;
 }
+
+/** Compact rating for small cards. */
+export const score = (rating) => h('span', { class: 'score', role: 'img', 'aria-label': `${rating} out of 5 stars` }, `★ ${rating}`);
 
 const ratingText = (value) => (value ? `${value} ${value === 1 ? 'star' : 'stars'}` : 'Not rated');
 

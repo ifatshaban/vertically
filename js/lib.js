@@ -18,6 +18,11 @@ const APPS = [
 ];
 export const APP_NAMES = APPS.map(([, name]) => name);
 
+/** Lookup ids carry their source, e.g. "tvmaze:12". Early versions stored bare TMDB ids. */
+export function upgrade({ tmdbId, ...record }) {
+  return { ...record, sourceId: record.sourceId || (tmdbId ? `tmdb:${tmdbId}` : '') };
+}
+
 export const uid = () => crypto.randomUUID();
 
 /** Comparison key: ignores case, accents, punctuation and spacing. */
@@ -75,7 +80,7 @@ export function findMatches(draft, dramas) {
   const keys = new Set(titleKeys(draft));
   const link = linkKey(draft.link);
   return dramas.filter((d) => d.id !== draft.id && (
-    (draft.tmdbId && d.tmdbId === draft.tmdbId)
+    (draft.sourceId && d.sourceId === draft.sourceId)
     || (draft.imdbId && d.imdbId === draft.imdbId)
     || (link && linkKey(d.link) === link)
     || titleKeys(d).some((key) => keys.has(key))));
@@ -110,10 +115,11 @@ export function sortDramas(dramas, sort) {
 
 export function findActor(person, actors) {
   const list = [...actors];
+  const source = (a) => a.sourceId?.split(':')[0];
   const key = normalize(person.name);
   return list.find((a) => person.id && a.id === person.id)
-    ?? list.find((a) => person.tmdbId && a.tmdbId === person.tmdbId)
-    ?? list.find((a) => key && !(a.tmdbId && person.tmdbId) && [a.name, ...a.aliases].some((n) => normalize(n) === key));
+    ?? list.find((a) => person.sourceId && a.sourceId === person.sourceId)
+    ?? list.find((a) => key && !(source(a) && source(a) === source(person)) && [a.name, ...a.aliases].some((n) => normalize(n) === key));
 }
 
 /** Turns names into actor records, reusing known actors. Returns ids plus records to save. */
@@ -125,9 +131,9 @@ export function resolveActors(people, actors) {
     if (!normalize(person.name)) continue;
     const known = findActor(person, pool.values());
     const record = known
-      ? { ...known, tmdbId: known.tmdbId || person.tmdbId || '', photo: known.photo || person.photo || '' }
-      : { id: uid(), name: person.name.trim(), aliases: [], fav: false, tmdbId: person.tmdbId || '', photo: person.photo || '' };
-    if (!known || known.tmdbId !== record.tmdbId || known.photo !== record.photo) changed.set(record.id, record);
+      ? { ...known, sourceId: known.sourceId || person.sourceId || '', photo: known.photo || person.photo || '' }
+      : { id: uid(), name: person.name.trim(), aliases: [], fav: false, sourceId: person.sourceId || '', photo: person.photo || '' };
+    if (!known || known.sourceId !== record.sourceId || known.photo !== record.photo) changed.set(record.id, record);
     pool.set(record.id, record);
     if (!ids.includes(record.id)) ids.push(record.id);
   }
@@ -137,7 +143,7 @@ export function resolveActors(people, actors) {
 /** Fills only the blanks in a draft, so nothing typed is overwritten. */
 export function fillBlanks(draft, info) {
   const out = { ...draft };
-  for (const key of ['title', 'poster', 'tmdbId', 'imdbId']) if (!out[key] && info[key]) out[key] = info[key];
+  for (const key of ['title', 'poster', 'app', 'sourceId', 'imdbId']) if (!out[key] && info[key]) out[key] = info[key];
   if (!out.people.length) out.people = info.people ?? [];
   const seen = new Set(titleKeys(out));
   const extra = [info.title, ...(info.alts ?? [])].filter((t) => {
@@ -174,12 +180,14 @@ export function readBackup(text) {
   }
   if (data.version !== 1) throw new Error('This backup was made by a newer version. Update the app, then try again.');
   const now = Date.now();
-  const actors = data.actors.map((a) => {
+  const actors = data.actors.map((raw) => {
+    const a = upgrade(raw ?? {});
     if (!str(a?.id) || !str(a.name).trim()) throw new Error('This backup is damaged: an actor has no name.');
-    return { id: str(a.id), name: str(a.name).trim(), aliases: strings(a.aliases), fav: a.fav === true, tmdbId: str(a.tmdbId), photo: image(a.photo) };
+    return { id: str(a.id), name: str(a.name).trim(), aliases: strings(a.aliases), fav: a.fav === true, sourceId: str(a.sourceId), photo: image(a.photo) };
   });
   const known = new Set(actors.map((a) => a.id));
-  const dramas = data.dramas.map((d) => {
+  const dramas = data.dramas.map((raw) => {
+    const d = upgrade(raw ?? {});
     if (!str(d?.id) || !str(d.title).trim()) throw new Error('This backup is damaged: a drama has no title.');
     const rating = Math.round(Number(d.rating) * 2) / 2;
     return {
@@ -187,7 +195,7 @@ export function readBackup(text) {
       status: STATUSES.includes(d.status) ? d.status : 'watched',
       poster: image(d.poster), actorIds: strings(d.actorIds).filter((id) => known.has(id)),
       rating: rating >= 0.5 && rating <= 5 ? rating : 0, notes: str(d.notes, 50000), tags: strings(d.tags),
-      app: str(d.app), link: cleanUrl(str(d.link, 4000)), tmdbId: str(d.tmdbId), imdbId: str(d.imdbId),
+      app: str(d.app), link: cleanUrl(str(d.link, 4000)), sourceId: str(d.sourceId), imdbId: str(d.imdbId),
       addedAt: time(d.addedAt, now), watchedAt: time(d.watchedAt, 0), updatedAt: time(d.updatedAt, now),
     };
   });
@@ -202,7 +210,7 @@ export function mergeBackup(data, dramas, actors) {
   for (const incoming of data.actors) {
     const known = findActor(incoming, pool.values());
     const record = known
-      ? { ...known, fav: known.fav || incoming.fav, photo: known.photo || incoming.photo, tmdbId: known.tmdbId || incoming.tmdbId,
+      ? { ...known, fav: known.fav || incoming.fav, photo: known.photo || incoming.photo, sourceId: known.sourceId || incoming.sourceId,
         aliases: [...new Set([...known.aliases, ...incoming.aliases])] }
       : incoming;
     idMap.set(incoming.id, record.id);

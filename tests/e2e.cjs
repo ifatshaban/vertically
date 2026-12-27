@@ -1,4 +1,4 @@
-// Drives the app in Chromium at iPhone size. TMDB and OMDb are faked. Set SHOTS=dir to save screenshots.
+// Drives the app in Chromium at iPhone size. TVmaze is faked. Set SHOTS=dir to save screenshots.
 const { chromium, devices } = require('playwright');
 const http = require('http');
 const fs = require('fs');
@@ -35,34 +35,34 @@ const server = http.createServer((req, res) => { // Served under /vertically/, l
 
   try {
     const { context, page } = await open();
-    const calls = [];
-    let tmdbStatus = 200;
+    let status = 200;
     const png = fs.readFileSync(path.join(ROOT, 'icons/icon-192.png'));
-    await context.route('https://image.tmdb.org/**', (r) => r.fulfill({ body: png, contentType: 'image/png' }));
-    await context.route('https://api.themoviedb.org/**', (r) => {
+    const headers = { 'access-control-allow-origin': '*' };
+    const SHOWS = [
+      { id: 5, name: 'My Billionaire Husband', premiered: '2024-01-01', webChannel: { name: 'Reelshort' }, externals: { imdb: 'tt55' }, image: { medium: 'https://static.tvmaze.com/m.jpg', original: 'https://static.tvmaze.com/o.jpg' } },
+      { id: 6, name: 'Revenge Bride', premiered: null, webChannel: null, externals: {}, image: null },
+    ];
+    const ava = { id: 1, name: 'Ava Stone', image: { medium: 'https://static.tvmaze.com/a.jpg' } };
+    const person = (id, name) => ({ id, name, image: null });
+    const EXTRA = {
+      5: { cast: [ava, ava, person(2, 'Leo Park')].map((p) => ({ person: p })), akas: [{ name: 'The Double Life', country: { code: 'US' } }, { name: 'Mein Mann', country: { code: 'DE' } }] },
+      6: { cast: [ava, person(3, 'Mia Cole')].map((p) => ({ person: p })), akas: [] },
+    };
+    await context.route('https://static.tvmaze.com/**', (r) => r.fulfill({ body: png, contentType: 'image/png' }));
+    await context.route('https://api.tvmaze.com/**', (r) => {
       const url = new URL(r.request().url());
-      calls.push('TMDB');
-      const cors = { 'access-control-allow-origin': '*' };
-      if (tmdbStatus !== 200) return r.fulfill({ status: tmdbStatus, json: {}, headers: cors });
-      if (url.pathname.endsWith('/search/multi')) {
-        const hit = /billion/i.test(url.searchParams.get('query'));
-        return r.fulfill({ headers: cors, json: { results: hit ? [{ media_type: 'person', id: 9, name: 'Nope' }, { media_type: 'tv', id: 5, name: 'My Billionaire Husband', first_air_date: '2024-01-01', poster_path: '/p.jpg' }] : [] } });
-      }
-      return r.fulfill({ headers: cors, json: { original_name: 'My Billionaire Husband', external_ids: { imdb_id: 'tt55' }, alternative_titles: { results: [{ iso_3166_1: 'US', title: 'The Double Life' }] }, credits: { cast: [{ id: 1, name: 'Ava Stone', profile_path: '/a.jpg' }, { id: 2, name: 'Leo Park', profile_path: null }] } } });
-    });
-    await context.route('https://www.omdbapi.com/**', (r) => {
-      const url = new URL(r.request().url());
-      calls.push('OMDb');
-      const headers = { 'access-control-allow-origin': '*' };
-      if (url.searchParams.has('s')) return r.fulfill({ headers, json: { Response: 'True', Search: [{ Title: 'Revenge Bride', Year: '2023', imdbID: 'tt77', Type: 'series', Poster: 'N/A' }] } });
-      return r.fulfill({ headers, json: { Response: 'True', Title: 'x', Actors: 'Ava Stone, Mia Cole' } });
+      if (status !== 200) return r.fulfill({ status, json: {}, headers });
+      const q = url.searchParams.get('q');
+      if (q) return r.fulfill({ headers, json: SHOWS.filter((s) => s.name.toLowerCase().includes(q.toLowerCase())).map((show) => ({ show })) });
+      const show = SHOWS.find((s) => url.pathname === `/shows/${s.id}`);
+      return r.fulfill({ headers, json: { ...show, _embedded: EXTRA[show.id] } });
     });
 
     const tab = (name) => page.locator('#tabs').getByRole('link', { name, exact: true }).click();
     const heading = (name) => page.getByRole('heading', { level: 1, name }).waitFor();
     const save = () => page.getByRole('button', { name: 'Save', exact: true }).click();
 
-    await step('a drama can be added with only a title and no keys', async () => {
+    await step('a drama can be added with only a title', async () => {
       await page.goto(URL_);
       await shot(page, '01-empty');
       await page.getByRole('link', { name: 'Add your first drama' }).click();
@@ -86,24 +86,11 @@ const server = http.createServer((req, res) => { // Served under /vertically/, l
       await page.getByRole('button', { name: 'Discard' }).click();
     });
 
-    await step('keys can be saved and tested', async () => {
-      await tab('Settings');
-      await page.getByLabel('TMDB key').fill('abc');
-      await page.getByRole('button', { name: 'Save and test' }).first().click();
-      await page.getByText('Saved. The key works.').first().waitFor();
-      await page.getByLabel('OMDb key').fill('def');
-      await page.getByRole('button', { name: 'Save and test' }).last().click();
-      await page.getByText('Saved. The key works.').nth(1).waitFor();
-      await shot(page, '02-settings');
-    });
-
-    await step('TMDB fills in the form; stars take a half by touch', async () => {
-      calls.length = 0;
+    await step('lookup fills in the form without a key; stars take a half by touch', async () => {
       await tab('Add');
       await page.getByLabel('Drama title').fill('billionaire');
       const result = page.getByRole('button', { name: /My Billionaire Husband/ });
       await result.waitFor();
-      assert.deepEqual(calls, ['TMDB']);
       await shot(page, '03-add');
       await result.click();
       await heading('New drama');
@@ -117,6 +104,7 @@ const server = http.createServer((req, res) => { // Served under /vertically/, l
       await page.getByRole('slider', { name: 'Rating' }).press('ArrowLeft');
       await page.getByRole('button', { name: 'Add Secret billionaire' }).click();
       await page.getByLabel('My review').fill('Silly and great.\n<b>Loved</b> it.');
+      assert.equal(await page.getByLabel('Watched on').inputValue(), 'ReelShort');
       await page.getByLabel('Link', { exact: true }).fill('reelshort.com/ep/5');
       await shot(page, '04-form');
       await save();
@@ -127,19 +115,18 @@ const server = http.createServer((req, res) => { // Served under /vertically/, l
       await shot(page, '05-drama');
     });
 
-    await step('OMDb is used when TMDB fails; actors are shared between dramas', async () => {
-      calls.length = 0;
-      tmdbStatus = 401;
+    await step('a failed lookup says so and recovers; actors are shared between dramas', async () => {
+      status = 500;
       await tab('Add');
       await page.getByLabel('Drama title').fill('revenge');
-      await page.getByText('TMDB didn’t accept your key').waitFor();
+      await page.getByText('The drama database had a problem').waitFor();
+      status = 200;
+      await page.getByLabel('Drama title').fill('revenge b');
       await page.getByRole('button', { name: /Revenge Bride/ }).click();
-      assert.equal(calls[0], 'TMDB');
       await page.getByRole('button', { name: 'Watchlist' }).click();
       assert.equal(await page.locator('.rating').isVisible(), false);
       await save();
       await heading('Revenge Bride');
-      tmdbStatus = 200;
       await page.getByRole('link', { name: 'Ava Stone' }).click();
       await page.getByText('2 dramas in your list').waitFor();
       await page.getByRole('button', { name: 'Favorite Ava Stone' }).click();
@@ -178,6 +165,20 @@ const server = http.createServer((req, res) => { // Served under /vertically/, l
       await page.getByText('Change cover').waitFor();
       await save();
       await page.getByRole('link', { name: 'Open in DramaBox' }).waitFor();
+    });
+
+    await step('a pasted link is kept when a lookup result is chosen', async () => {
+      await tab('Add');
+      await page.evaluate(() => { navigator.clipboard.readText = async () => 'https://www.dramabox.com/d/77'; });
+      await page.getByRole('button', { name: 'Paste link' }).click();
+      await page.getByLabel('Drama title').fill('revenge bride');
+      await page.getByRole('button', { name: /Revenge Bride/ }).click();
+      assert.equal(await page.getByLabel('Link', { exact: true }).inputValue(), 'https://www.dramabox.com/d/77');
+      assert.equal(await page.getByLabel('Watched on').inputValue(), 'DramaBox');
+      await page.getByRole('button', { name: 'Cancel' }).click();
+      await tab('Dramas');
+      await page.getByRole('link', { name: 'Mafia Nanny' }).or(page.getByRole('button', { name: /Watchlist/ })).first().click();
+      await page.locator('.card', { hasText: 'Mafia Nanny' }).click();
     });
 
     await step('mark as watched, then edit, then Back', async () => {
@@ -235,7 +236,7 @@ const server = http.createServer((req, res) => { // Served under /vertically/, l
       const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Back up now' }).click()]);
       const file = path.join(os.tmpdir(), 'vertically-e2e-backup.json');
       await download.saveAs(file);
-      assert.ok(!/"abc"|tmdbKey/.test(fs.readFileSync(file, 'utf8')), 'keys must not be in backups');
+      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).dramas.length, before.dramas.length);
       const other = await open();
       await other.page.goto(`${URL_}#/settings`);
       const input = other.page.locator('input[type=file]');

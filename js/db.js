@@ -1,12 +1,14 @@
 // The list lives in memory and is written through to IndexedDB.
 // Memory only changes after the write has succeeded.
 
+import { upgrade } from './lib.js';
+
 const NAME = 'vertically';
 const VERSION = 1; // Raise this and add a step in onupgradeneeded to change the format.
 
 export const dramas = new Map();
 export const actors = new Map();
-export const meta = { tmdbKey: '', omdbKey: '', changes: 0, lastBackup: 0, firstUse: 0, snoozedUntil: 0 };
+export const meta = { changes: 0, lastBackup: 0, firstUse: 0, snoozedUntil: 0 };
 
 let connection;
 
@@ -55,10 +57,12 @@ export async function load() {
     actors: tx.objectStore('actors').getAll(),
     meta: tx.objectStore('meta').get('meta'),
   }));
-  got.dramas.result.forEach((d) => dramas.set(d.id, d));
-  got.actors.result.forEach((a) => actors.set(a.id, a));
-  Object.assign(meta, got.meta.result);
-  if (!meta.firstUse) await saveMeta({ firstUse: Date.now() });
+  got.dramas.result.forEach((d) => dramas.set(d.id, upgrade(d)));
+  got.actors.result.forEach((a) => actors.set(a.id, upgrade(a)));
+  const { tmdbKey, omdbKey, ...saved } = got.meta.result ?? {};
+  Object.assign(meta, saved);
+  // Lookup keys are no longer used, so any saved by an earlier version are erased.
+  if (!meta.firstUse || tmdbKey || omdbKey) await saveMeta({ firstUse: meta.firstUse || Date.now() });
 }
 
 export async function saveMeta(patch) {

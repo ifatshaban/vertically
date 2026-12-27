@@ -1,7 +1,7 @@
 import { dramas, actors, meta, load, saveMeta, commit } from './db.js';
 import * as lib from './lib.js';
 import * as lookup from './lookup.js';
-import { h, icon, toast, ask, poster, avatar, stars, ratingInput, chipField, shrinkImage } from './ui.js';
+import { h, icon, toast, ask, poster, avatar, stars, score, ratingInput, chipField, shrinkImage } from './ui.js';
 
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
@@ -39,7 +39,7 @@ const backButton = () => h('button', { type: 'button', class: 'back', onclick: g
 
 function card(d) {
   return h('a', { class: 'card', href: `#/drama/${d.id}` }, poster(d.poster, d.title),
-    h('span', { class: 'card-title' }, d.title), d.rating > 0 && stars(d.rating));
+    h('span', { class: 'card-title' }, d.title), d.rating > 0 && score(d.rating));
 }
 const grid = (list) => h('div', { class: 'grid' }, list.map(card));
 const empty = (text, ...more) => h('div', { class: 'empty' }, h('p', {}, text), ...more);
@@ -74,9 +74,12 @@ function homeView() {
     const next = lib.sortDramas(all.filter((d) => d.status === 'watchlist'), 'added');
     const top = lib.sortDramas(watched.filter((d) => d.rating >= 4), 'rating');
     const favorites = [...actors.values()].filter((a) => a.fav).sort((a, b) => a.name.localeCompare(b.name));
+    const star = next[0] ?? watched[0];
+    const later = next.slice(1);
     body.replaceChildren(...[
+      star && feature(star),
       watched.length && section('Recently watched', seeAll('watched', { sort: 'watched' }), strip(watched)),
-      next.length && section('Up next', seeAll('watchlist', { status: 'watchlist' }), strip(next)),
+      later.length && section('On your watchlist', seeAll('watchlist', { status: 'watchlist' }), strip(later)),
       top.length && section('Top rated', seeAll('top rated', { sort: 'rating', minRating: 4 }), strip(top)),
       favorites.length && section('Favorite actors', null, h('div', { class: 'strip' }, favorites.map(actorTile))),
       !watched.length && !next.length && empty('Only dropped dramas here so far.', h('a', { class: 'btn', href: '#/add' }, 'Add a drama')),
@@ -84,12 +87,21 @@ function homeView() {
   };
 
   if (!all.length) {
-    return page('Vertically', installHint(), empty('Your list is empty. Add a drama you’ve watched, or one you want to see.',
+    return page('Vertically', installHint(), h('div', { class: 'welcome' },
+      h('div', { class: 'fan', 'aria-hidden': 'true' }, ['Revenge', 'Love', 'CEO'].map((t) => poster('', t))),
+      h('h2', {}, 'Every twist, remembered'), h('p', {}, 'Add a drama you’ve watched, or one you’re dying to see.'),
       h('a', { class: 'btn primary', href: '#/add' }, 'Add your first drama')));
   }
   draw();
   return page('Vertically', installHint(), backupHint(),
     searchBox('Have I seen this?', homeQuery, (value) => { homeQuery = value; draw(); }), body);
+}
+
+/** The big card at the top of Home. */
+function feature(d) {
+  return h('a', { class: 'feature', href: `#/drama/${d.id}` }, poster(d.poster, d.title),
+    h('div', { class: 'feature-text' }, h('span', { class: 'pill' }, d.status === 'watchlist' ? 'Up next' : 'Last watched'),
+      h('strong', {}, d.title), (d.tags.length || d.app) && h('span', {}, d.tags.slice(0, 3).join(', ') || d.app)));
 }
 
 function installHint() {
@@ -152,9 +164,9 @@ function dramaView(id) {
   const cast = d.actorIds.map((a) => actors.get(a)).filter(Boolean);
   return [
     h('div', { class: 'bar' }, backButton(), h('button', { type: 'button', class: 'link', onclick: () => { draft = toDraft(d); go(`#/edit/${id}`); } }, 'Edit')),
-    h('div', { class: 'hero' }, poster(d.poster, d.title), h('div', {},
+    h('div', { class: 'hero' }, h('div', { class: 'glow', 'aria-hidden': 'true' }, poster(d.poster, d.title)), poster(d.poster, d.title),
       h('h1', { tabindex: -1 }, d.title), h('p', { class: 'muted' }, [lib.STATUS_LABEL[d.status], d.app].filter(Boolean).join(' on ')),
-      d.rating > 0 ? h('p', {}, stars(d.rating)) : d.status !== 'watchlist' && h('p', { class: 'muted' }, 'Not rated'))),
+      d.rating > 0 ? stars(d.rating) : d.status !== 'watchlist' && h('p', { class: 'muted' }, 'Not rated')),
     h('div', { class: 'stack' },
       d.status === 'watchlist' && h('button', { type: 'button', class: 'btn primary', onclick: () => markWatched(d) }, 'Mark as watched'),
       d.link && h('a', { class: 'btn', href: d.link, target: '_blank', rel: 'noopener noreferrer' }, d.app ? `Open in ${d.app}` : 'Open link')),
@@ -191,7 +203,7 @@ async function remove(d) {
 // ---- Add ----
 
 function newDraft(patch) {
-  return { id: '', title: '', alts: [], status: 'watched', poster: '', people: [], rating: 0, notes: '', tags: [], app: '', link: '', tmdbId: '', imdbId: '', ...patch };
+  return { id: '', title: '', alts: [], status: 'watched', poster: '', people: [], rating: 0, notes: '', tags: [], app: '', link: '', sourceId: '', imdbId: '', ...patch };
 }
 function toDraft(d) {
   return { ...d, alts: [...d.alts], tags: [...d.tags], people: d.actorIds.map((id) => actors.get(id)).filter(Boolean).map((a) => ({ ...a })) };
@@ -204,37 +216,29 @@ function lookupPanel({ label, query, onquery, onpick, before }) {
   const results = h('div', { class: 'results', 'aria-live': 'polite' });
   let timer;
   let controller;
-  const hasKeys = () => meta.tmdbKey || meta.omdbKey;
-  async function run(text, omdbOnly = false) {
+  const hint = (text) => h('p', { class: 'hint' }, text);
+  async function run(text) {
     clearTimeout(timer);
     controller?.abort();
     const current = controller = new AbortController();
     if (text.length < 2) { results.replaceChildren(); return; }
-    if (!hasKeys()) {
-      results.replaceChildren(h('p', { class: 'hint' }, 'To fill in posters and cast automatically, add a free key in ', h('a', { href: '#/settings' }, 'Settings'), '.'));
+    if (!navigator.onLine) { results.replaceChildren(hint('You’re offline, so lookup is paused. You can still add dramas yourself.')); return; }
+    results.replaceChildren(hint('Looking it up…'));
+    let found;
+    try { found = await lookup.search(text, current.signal); } catch (error) {
+      if (current === controller && error.name !== 'AbortError') results.replaceChildren(hint(error instanceof lookup.LookupError ? error.message : 'Lookup had a problem. You can still add it yourself.'));
       return;
     }
-    if (!navigator.onLine) { results.replaceChildren(h('p', { class: 'hint' }, 'You’re offline, so lookup is paused. You can still add dramas yourself.')); return; }
-    results.replaceChildren(h('p', { class: 'hint' }, 'Looking it up…'));
-    let found;
-    try { found = await lookup.search(text, { signal: current.signal, omdbOnly }); } catch { return; }
     if (current !== controller) return;
-    results.replaceChildren(...[
-      ...found.problems.map((p) => h('p', { class: 'hint' }, p)),
-      ...found.results.map((r) => h('button', { type: 'button', class: 'result', onclick: async (event) => {
-        const button = event.currentTarget;
-        results.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-        button.setAttribute('aria-busy', 'true');
-        let info;
-        try { info = await lookup.details(r); } catch {
-          info = { title: r.title, poster: r.poster, alts: [], people: [], tmdbId: r.source === 'TMDB' ? `${r.kind}:${r.id}` : '', imdbId: r.source === 'OMDb' ? r.id : '' };
-          toast('The cast couldn’t be loaded. You can add it yourself.');
-        }
-        if (button.isConnected) onpick(info);
-      } }, poster(r.thumb, r.title, 'mini'), h('span', {}, h('strong', {}, r.title), h('span', { class: 'muted' }, [r.year, r.source].filter(Boolean).join(', '))))),
-      !found.results.length && !found.problems.length && h('p', { class: 'hint' }, 'No match online. Many vertical dramas aren’t listed.'),
-      found.results[0]?.source === 'TMDB' && meta.omdbKey && h('button', { type: 'button', class: 'link', onclick: () => run(text, true) }, 'Not here? Try OMDb'),
-    ].filter(Boolean));
+    results.replaceChildren(...(found.length ? found.map((r) => h('button', { type: 'button', class: 'result', onclick: async (event) => {
+      const button = event.currentTarget;
+      results.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      button.setAttribute('aria-busy', 'true');
+      let info = r;
+      try { info = await lookup.details(r); } catch { toast('The cast couldn’t be loaded. You can add it yourself.'); }
+      if (button.isConnected) onpick(info);
+    } }, poster(r.thumb, r.title, 'mini'), h('span', {}, h('strong', {}, r.title), h('span', { class: 'muted' }, [r.year, r.app].filter(Boolean).join(', ')))))
+      : [hint('No match online. Not every vertical drama is listed, so you can add it yourself.')]));
   }
   const input = searchBox(label, query, (value) => {
     onquery?.(value);
@@ -249,9 +253,9 @@ function lookupPanel({ label, query, onquery, onpick, before }) {
 function addView() {
   const mine = h('div', { class: 'results' });
   const manual = h('div', {});
+  const fromPaste = () => ({ link: pasted?.link ?? '', app: pasted?.app ?? '' });
   const startForm = (values) => {
-    draft = newDraft({ link: pasted?.link, app: pasted?.app, ...values });
-    draft.link ??= ''; draft.app ??= '';
+    draft = newDraft({ ...fromPaste(), ...values });
     pasted = null; addQuery = '';
     swap('#/new');
   };
@@ -288,12 +292,12 @@ function addView() {
   return page('Add a drama',
     pasted ? h('div', { class: 'note' }, h('p', {}, h('strong', {}, pasted.app ? `${pasted.app} link saved. ` : 'Link saved. '), 'Now type or check the title.'),
       h('button', { type: 'button', class: 'link', onclick: () => { pasted = null; render(); } }, 'Remove link'))
-      : [h('button', { type: 'button', class: 'btn', onclick: paste }, 'Paste link'), byHand, h('p', { class: 'hint' }, 'Copied a link from a drama app? Paste it here. Or search by title:')],
+      : [h('button', { type: 'button', class: 'btn', onclick: paste }, 'Paste link'), byHand, h('p', { class: 'hint' }, 'Copied a link from a drama app? Paste it here, or search by title.')],
     lookupPanel({
       label: 'Drama title', query: addQuery, before: [mine, manual],
       onquery: (value) => { addQuery = value; drawMine(); },
       onpick: (info) => {
-        const values = lib.fillBlanks(newDraft(), info);
+        const values = lib.fillBlanks(newDraft(fromPaste()), info);
         // The name in a shared link is often the app's own title, so keep it too.
         if (pasted?.title && lib.normalize(addQuery) === lib.normalize(pasted.title)
           && ![values.title, ...values.alts].some((t) => lib.normalize(t) === lib.normalize(pasted.title))) values.alts.push(pasted.title);
@@ -383,11 +387,12 @@ function formView(id) {
   return [h('form', { novalidate: true, onsubmit: save },
     h('div', { class: 'bar sticky' }, h('button', { type: 'button', class: 'link', onclick: cancel }, 'Cancel'), h('button', { class: 'btn small primary' }, 'Save')),
     h('h1', { tabindex: -1 }, id ? 'Edit drama' : 'New drama'),
-    cover, field('Title', title), error, status, rating,
-    field('My review', h('textarea', { rows: 4, value: d.notes, oninput: bind('notes') })),
-    people.node, tags.node, alts.node,
-    field('Watched on', app), h('datalist', { id: 'apps' }, lib.APP_NAMES.map((value) => h('option', { value }))),
-    field('Link', link), linkError, filler)];
+    h('div', { class: 'panel' }, cover, field('Title', title), error),
+    h('div', { class: 'panel' }, status, rating, field('My review', h('textarea', { rows: 4, value: d.notes, oninput: bind('notes'), placeholder: 'The slap, the reveal, the ending…' }))),
+    h('div', { class: 'panel' }, people.node), h('div', { class: 'panel' }, tags.node),
+    h('div', { class: 'panel' }, field('Watched on', app), h('datalist', { id: 'apps' }, lib.APP_NAMES.map((value) => h('option', { value }))),
+      field('Link', link), linkError, alts.node),
+    filler)];
 }
 
 async function store(d, link, id) {
@@ -470,7 +475,7 @@ async function merge(keep, drop) {
     actions: [{ label: 'Combine', value: true, kind: 'primary' }, { label: 'Cancel', value: false }] });
   if (!yes) return;
   const now = Date.now();
-  const merged = { ...keep, fav: keep.fav || drop.fav, photo: keep.photo || drop.photo, tmdbId: keep.tmdbId || drop.tmdbId, aliases: [...new Set([...keep.aliases, drop.name, ...drop.aliases])] };
+  const merged = { ...keep, fav: keep.fav || drop.fav, photo: keep.photo || drop.photo, sourceId: keep.sourceId || drop.sourceId, aliases: [...new Set([...keep.aliases, drop.name, ...drop.aliases])] };
   const moved = dramasOf(drop.id).map((d) => ({ ...d, updatedAt: now, actorIds: [...new Set(d.actorIds.map((x) => (x === drop.id ? keep.id : x)))] }));
   if (await attempt(() => commit({ putActors: [merged], delActors: [drop.id], putDramas: moved }))) { render(); toast('Combined'); }
 }
@@ -509,33 +514,16 @@ async function importBackup(file) {
   if (await attempt(() => commit(change))) { render(); toast('Backup imported'); }
 }
 
-function keyField(source, prop, where) {
-  const status = h('p', { class: 'hint', role: 'status' });
-  const input = h('input', { type: 'text', value: meta[prop], autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-  const save = async (event) => {
-    event.preventDefault();
-    const key = input.value.trim();
-    if (!await attempt(() => saveMeta({ [prop]: key }))) return;
-    if (!key) { status.textContent = 'Key removed.'; return; }
-    status.textContent = 'Testing…';
-    try { await lookup.testKey(source, key); status.textContent = 'Saved. The key works.'; } catch (error) { status.textContent = `Saved, but the test failed. ${error.message}`; }
-  };
-  return h('form', { class: 'field', onsubmit: save }, h('label', {}, h('span', {}, `${source} key`), input),
-    h('div', { class: 'row' }, h('button', { class: 'btn small' }, 'Save and test'),
-      h('a', { class: 'link', href: where, target: '_blank', rel: 'noopener noreferrer' }, 'Get a free key')), status);
-}
-
 function settingsView() {
   const file = h('input', { type: 'file', accept: '.json,application/json', class: 'sr-only', onchange: async () => { if (file.files[0]) await importBackup(file.files[0]); file.value = ''; } });
   return page('Settings', installHint(),
-    h('section', {}, h('h2', {}, 'Backup'),
+    h('section', { class: 'panel' }, h('h2', {}, 'Backup'),
       h('p', {}, meta.lastBackup ? `Last backup: ${new Date(meta.lastBackup).toLocaleDateString(undefined, { dateStyle: 'medium' })}. ${plural(meta.changes, 'change')} since.` : 'You haven’t made a backup yet.'),
       h('p', { class: 'hint' }, 'Your list is only on this phone. Save backups to Files or iCloud Drive.'),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn primary', onclick: async () => { if (await exportBackup()) render(); } }, 'Back up now'),
         h('label', { class: 'btn file' }, 'Import backup', file))),
-    h('section', {}, h('h2', {}, 'Lookup'), h('p', { class: 'hint' }, 'Fills in posters and cast. TMDB is checked first, then OMDb. Keys stay on this phone and aren’t in backups.'),
-      keyField('TMDB', 'tmdbKey', 'https://www.themoviedb.org/settings/api'), keyField('OMDb', 'omdbKey', 'https://www.omdbapi.com/apikey.aspx')),
-    h('section', {}, h('h2', {}, 'Credits'), h('p', { class: 'hint' }, 'This product uses the TMDB API but is not endorsed or certified by TMDB. Extra data comes from OMDb, under CC BY-NC 4.0.')));
+    h('section', { class: 'panel' }, h('h2', {}, 'Credits'), h('p', { class: 'hint' }, 'Posters, cast and titles come from ',
+      h('a', { href: 'https://www.tvmaze.com', target: '_blank', rel: 'noopener noreferrer' }, 'TVmaze'), ', shared under CC BY-SA. No account or key needed.')));
 }
 
 // ---- Navigation ----
