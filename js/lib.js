@@ -58,19 +58,29 @@ export function appFromUrl(link) {
   return APPS.find(([pattern]) => pattern.test(host))?.[1] ?? '';
 }
 
+/** The title number in an IMDb link, e.g. "tt1234567", or ''. */
+export function imdbIdOf(link) {
+  const href = cleanUrl(link);
+  if (!href || !isImdb(href)) return '';
+  return new URL(href).pathname.match(/\/title\/(tt\d+)/)?.[1] ?? '';
+}
+export const isImdb = (link) => /(^|\.)imdb\.com$/.test(new URL(link).hostname);
+
 /** Reads text copied from an app's Share menu: a link, often with a title around it. */
 export function parseShared(text) {
   const source = String(text ?? '').trim();
   const found = source.match(/https?:\/\/[^\s<>"'“”]+/i)?.[0] ?? (/^\S+\.\S+$/.test(source) ? source : '');
   const link = cleanUrl(found.replace(/[)\].,!?;]+$/, ''));
-  if (!link) return { link: '', app: '', title: '' };
-  const rest = source.replace(found, ' ').replace(/\s+/g, ' ').trim();
+  if (!link) return { link: '', app: '', title: '', imdbId: '' };
+  let rest = source.replace(found, ' ').replace(/\s+/g, ' ').trim();
+  // IMDb adds things like "(TV Series 2023– ) ⭐ 6.1 | Drama" after the title.
+  if (isImdb(link)) rest = rest.replace(/\s*(\((TV |Video|Short|\d{4})|⭐|[-–|] IMDb).*$/i, '');
   const quoted = rest.match(/["“《「]([^"”》」]{2,100})["”》」]/)?.[1]
     ?? rest.match(/(?:^|\s)['‘](.{2,100}?)['’](?=\s|[.,!?]|$)/)?.[1];
   const phrase = rest.match(/\bwatch(?:ing)?\s+(.{2,100}?)\s+on\s+\S+/i)?.[1];
   const leftover = rest.replace(/^[\s:|–—-]+|[\s:|–—-]+$/g, '');
   const title = (quoted ?? phrase ?? (leftover.length <= 70 ? leftover : '')).trim();
-  return { link, app: appFromUrl(link), title };
+  return { link, app: appFromUrl(link), title, imdbId: imdbIdOf(link) };
 }
 
 const titleKeys = (d) => [d.title, ...(d.alts ?? [])].map(normalize).filter(Boolean);

@@ -54,6 +54,10 @@ const server = http.createServer((req, res) => { // Served under /vertically/, l
       if (status !== 200) return r.fulfill({ status, json: {}, headers });
       const q = url.searchParams.get('q');
       if (q) return r.fulfill({ headers, json: SHOWS.filter((s) => s.name.toLowerCase().includes(q.toLowerCase())).map((show) => ({ show })) });
+      if (url.pathname === '/lookup/shows') {
+        const hit = { tt77: SHOWS[1], tt55: SHOWS[0] }[url.searchParams.get('imdb')];
+        return hit ? r.fulfill({ status: 301, headers: { ...headers, location: `https://api.tvmaze.com/shows/${hit.id}` } }) : r.fulfill({ status: 404, json: null, headers });
+      }
       const show = SHOWS.find((s) => url.pathname === `/shows/${s.id}`);
       return r.fulfill({ headers, json: { ...show, _embedded: EXTRA[show.id] } });
     });
@@ -179,6 +183,32 @@ const server = http.createServer((req, res) => { // Served under /vertically/, l
       await tab('Dramas');
       await page.getByRole('link', { name: 'Mafia Nanny' }).or(page.getByRole('button', { name: /Watchlist/ })).first().click();
       await page.locator('.card', { hasText: 'Mafia Nanny' }).click();
+    });
+
+    await step('IMDb links fill in the drama, or explain what to do', async () => {
+      const home = page.url();
+      const paste = async (text) => {
+        await tab('Add');
+        await page.evaluate((t) => { navigator.clipboard.readText = async () => t; }, text);
+        await page.getByRole('button', { name: 'Paste link' }).click();
+      };
+      await paste('https://m.imdb.com/title/tt77/?ref_=ext_shr_lnk');
+      await heading('New drama');
+      assert.equal(await page.getByLabel('Title', { exact: true }).inputValue(), 'Revenge Bride');
+      assert.equal(await page.getByLabel('Link', { exact: true }).inputValue(), '');
+      await page.getByRole('button', { name: 'Cancel' }).click();
+      await paste('https://www.imdb.com/title/tt55/');
+      await heading('My Billionaire Husband'); // Already in the list
+      assert.equal(await page.getByRole('link', { name: 'View on IMDb' }).getAttribute('href'), 'https://www.imdb.com/title/tt55/');
+      await paste('https://www.imdb.com/name/nm1/');
+      await page.getByText('isn’t for a show').waitFor();
+      await tab('Home');
+      await tab('Add');
+      await page.getByLabel('Drama title').fill('https://www.imdb.com/title/tt99/'); // Pasted in the title box
+      await page.getByText('aren’t in the free database').waitFor();
+      assert.equal(await page.getByLabel('Drama title').inputValue(), '');
+      await page.getByRole('button', { name: 'Remove link' }).click();
+      await page.goto(home);
     });
 
     await step('mark as watched, then edit, then Back', async () => {

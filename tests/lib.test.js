@@ -18,12 +18,20 @@ test('cleanUrl allows only web links', () => {
 
 test('parseShared pulls link, app and title from shared text', () => {
   assert.deepEqual(lib.parseShared('Watch "My Boss, My Husband" on ReelShort! https://www.reelshort.com/ep/1?a=2.'),
-    { link: 'https://www.reelshort.com/ep/1?a=2', app: 'ReelShort', title: 'My Boss, My Husband' });
+    { link: 'https://www.reelshort.com/ep/1?a=2', app: 'ReelShort', title: 'My Boss, My Husband', imdbId: '' });
   assert.equal(lib.parseShared("I'm watching Don't Leave Me on DramaBox https://dramabox.com/1").title, "Don't Leave Me");
   assert.equal(lib.parseShared('https://vm.tiktok.com/abc').title, '');
   assert.equal(lib.parseShared('https://vm.tiktok.com/abc').app, 'TikTok');
   assert.equal(lib.parseShared('just words').link, '');
   assert.equal(lib.appFromUrl('https://nottiktok.com/'), '');
+});
+
+test('IMDb links are recognized and their extra text is dropped', () => {
+  assert.equal(lib.parseShared('https://m.imdb.com/title/tt34915261/?ref_=ext_shr_lnk').imdbId, 'tt34915261');
+  assert.equal(lib.parseShared('https://www.imdb.com/es/title/tt34915261').imdbId, 'tt34915261');
+  assert.equal(lib.parseShared('Fated (TV Series 2023– ) ⭐ 6.1 | Drama https://www.imdb.com/title/tt1/').title, 'Fated');
+  assert.equal(lib.imdbIdOf('https://www.imdb.com/name/nm1/'), '');
+  assert.equal(lib.imdbIdOf('https://notimdb.com/title/tt1/'), '');
 });
 
 test('findMatches uses titles, alternates, links and ids, but not itself', () => {

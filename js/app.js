@@ -169,7 +169,8 @@ function dramaView(id) {
       d.rating > 0 ? stars(d.rating) : d.status !== 'watchlist' && h('p', { class: 'muted' }, 'Not rated')),
     h('div', { class: 'stack' },
       d.status === 'watchlist' && h('button', { type: 'button', class: 'btn primary', onclick: () => markWatched(d) }, 'Mark as watched'),
-      d.link && h('a', { class: 'btn', href: d.link, target: '_blank', rel: 'noopener noreferrer' }, d.app ? `Open in ${d.app}` : 'Open link')),
+      d.link && h('a', { class: 'btn', href: d.link, target: '_blank', rel: 'noopener noreferrer' }, d.app ? `Open in ${d.app}` : 'Open link'),
+      d.imdbId && h('a', { class: 'btn', href: `https://www.imdb.com/title/${encodeURIComponent(d.imdbId)}/`, target: '_blank', rel: 'noopener noreferrer' }, 'View on IMDb')),
     d.alts.length > 0 && h('section', {}, h('h2', {}, 'Also known as'), h('p', {}, d.alts.join(', '))),
     cast.length > 0 && h('section', {}, h('h2', {}, 'Actors'), h('div', { class: 'strip' }, cast.map(actorTile))),
     d.tags.length > 0 && h('section', {}, h('h2', {}, 'Tags'), h('div', { class: 'chips' }, d.tags.map((tag) => h('button', {
@@ -253,7 +254,7 @@ function lookupPanel({ label, query, onquery, onpick, before }) {
 function addView() {
   const mine = h('div', { class: 'results' });
   const manual = h('div', {});
-  const fromPaste = () => ({ link: pasted?.link ?? '', app: pasted?.app ?? '' });
+  const fromPaste = () => ({ link: pasted?.link ?? '', app: pasted?.app ?? '', imdbId: pasted?.imdbId ?? '' });
   const startForm = (values) => {
     draft = newDraft({ ...fromPaste(), ...values });
     pasted = null; addQuery = '';
@@ -271,12 +272,28 @@ function addView() {
   const usePaste = (text) => {
     const found = lib.parseShared(text);
     if (!found.link) { toast('There’s no link in what you copied.'); return false; }
-    const [known] = lib.findMatches({ title: '', alts: [], link: found.link }, [...dramas.values()]);
+    if (lib.isImdb(found.link)) {
+      if (!found.imdbId) { toast('That IMDb link isn’t for a show. Open the show’s own page and copy that link.'); return false; }
+      found.link = ''; // An IMDb page identifies the drama; it isn't a place to watch it.
+    }
+    const [known] = lib.findMatches({ title: '', alts: [], link: found.link, imdbId: found.imdbId }, [...dramas.values()]);
     if (known) { toast('You already have this one.'); go(`#/drama/${known.id}`); return true; }
     pasted = found;
-    if (found.title) addQuery = found.title;
-    render();
+    addQuery = found.title;
+    if (found.imdbId) fillFromImdb(found); else render();
     return true;
+  };
+  const fillFromImdb = async (found) => {
+    found.note = 'Looking up your IMDb link…';
+    render();
+    let info = null;
+    try {
+      info = await lookup.byImdb(found.imdbId);
+      found.note = 'Your IMDb link is saved, but this drama’s details aren’t in the free database. Type its title to add it.';
+    } catch (error) { found.note = `Your IMDb link is saved. ${error instanceof lookup.LookupError ? error.message : 'Lookup had a problem.'}`; }
+    if (info) { try { info = await lookup.details(info); } catch { toast('The cast couldn’t be loaded. You can add it yourself.'); } }
+    if (pasted !== found || route()[0] !== 'add') return; // Moved on in the meantime
+    if (info) startForm(lib.fillBlanks(newDraft(fromPaste()), info)); else render();
   };
   const box = h('input', { type: 'text', inputmode: 'url', 'aria-label': 'Link', placeholder: 'Paste the link here', autocomplete: 'off', autocapitalize: 'off' });
   const byHand = h('form', { class: 'row', hidden: true, onsubmit: (event) => { event.preventDefault(); usePaste(box.value); } }, box, h('button', { class: 'btn small' }, 'Use'));
@@ -286,16 +303,22 @@ function addView() {
     if (text.trim() && usePaste(text)) return;
     byHand.hidden = false;
     box.focus();
+    if (!text.trim()) toast('Hold the box and tap Paste.');
   };
 
   drawMine();
   return page('Add a drama',
-    pasted ? h('div', { class: 'note' }, h('p', {}, h('strong', {}, pasted.app ? `${pasted.app} link saved. ` : 'Link saved. '), 'Now type or check the title.'),
+    pasted ? h('div', { class: 'note' }, h('p', { role: 'status' }, pasted.note ?? [h('strong', {}, pasted.app ? `${pasted.app} link saved. ` : 'Link saved. '), 'Now type or check the title.']),
       h('button', { type: 'button', class: 'link', onclick: () => { pasted = null; render(); } }, 'Remove link'))
-      : [h('button', { type: 'button', class: 'btn', onclick: paste }, 'Paste link'), byHand, h('p', { class: 'hint' }, 'Copied a link from a drama app? Paste it here, or search by title.')],
+      : [h('button', { type: 'button', class: 'btn', onclick: paste }, 'Paste link'), byHand, h('p', { class: 'hint' }, 'Copied a link from a drama app or IMDb? Paste it here, or search by title.')],
     lookupPanel({
       label: 'Drama title', query: addQuery, before: [mine, manual],
-      onquery: (value) => { addQuery = value; drawMine(); },
+      onquery: (value) => {
+        // A link pasted into the title box works too.
+        if (/https?:\/\/\S+\.\S+/i.test(value) && usePaste(value)) return;
+        addQuery = value;
+        drawMine();
+      },
       onpick: (info) => {
         const values = lib.fillBlanks(newDraft(fromPaste()), info);
         // The name in a shared link is often the app's own title, so keep it too.
@@ -376,6 +399,7 @@ function formView(id) {
     if (saving) return;
     [alts, people, tags].forEach((c) => c.commit());
     error.textContent = d.title.trim() ? '' : 'Give it a title first.';
+    if (lib.imdbIdOf(d.link)) { d.imdbId = lib.imdbIdOf(d.link); d.link = ''; link.value = ''; }
     const href = lib.cleanUrl(d.link);
     linkError.textContent = d.link.trim() && !href ? 'That doesn’t look like a web link.' : '';
     if (error.textContent) { title.focus(); return; }

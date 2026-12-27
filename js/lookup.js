@@ -9,6 +9,7 @@ async function getJson(path, signal) {
     if (error.name === 'AbortError') throw error;
     throw new LookupError('Couldn’t reach the drama database. You can still add it yourself.');
   }
+  if (response.status === 404) return null;
   if (response.status === 429) throw new LookupError('The drama database is busy. Try again in a few seconds.');
   if (!response.ok) throw new LookupError('The drama database had a problem. You can still add it yourself.');
   return response.json();
@@ -26,13 +27,20 @@ const basics = (show) => ({
 
 export async function search(query, signal) {
   const found = await getJson(`search/shows?q=${encodeURIComponent(query)}`, signal);
-  return found.slice(0, 8).map(({ show }) => basics(show));
+  return (found ?? []).slice(0, 8).map(({ show }) => basics(show));
+}
+
+/** Finds a show by its IMDb number. Null if it isn't listed. */
+export async function byImdb(imdbId) {
+  const show = await getJson(`lookup/shows?imdb=${encodeURIComponent(imdbId)}`);
+  return show && basics(show);
 }
 
 /** Adds cast and English alternate titles to a search result. */
 export async function details(result) {
   const id = encodeURIComponent(result.sourceId.split(':')[1]);
   const show = await getJson(`shows/${id}?embed[]=cast&embed[]=akas`);
+  if (!show) throw new LookupError('That drama is no longer listed.');
   const cast = new Map((show._embedded?.cast ?? []).map(({ person }) => [person.id, person]));
   return {
     ...basics(show),

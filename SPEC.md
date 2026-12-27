@@ -84,6 +84,10 @@ Bottom tabs: **Home, Dramas, Actors, Settings**. An Add button is always reachab
 3. The app saves the link and recognizes the drama app from the address when it can.
 4. If the copied text includes a title, it is filled in and looked up. Otherwise you type the title.
 
+**By IMDb link**
+
+Pasting an IMDb link looks the drama up by its IMDb number and fills in the form. If it isn't listed, the IMDb number is kept and you type the title.
+
 ## "Have I seen this?"
 
 Before saving, the app warns if there is a match on a TVmaze/IMDb ID, a link, or a title or alternate title (ignoring case, punctuation and accents). You can open the existing entry, add the new title to it as an alternate, or save anyway.
